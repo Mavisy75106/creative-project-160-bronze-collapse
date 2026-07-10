@@ -1,0 +1,736 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0,user-scalable=no">
+<title>Bronze Collapse — Mediterranean Timeline Visualizer</title>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+body{background:#0a0a12;color:#c8b88a;font-family:'Courier New',monospace;overflow:hidden;touch-action:none}
+#ui{position:fixed;top:0;left:0;right:0;z-index:100;pointer-events:none}
+#topbar{display:flex;justify-content:space-between;align-items:center;padding:8px 16px;background:linear-gradient(180deg,rgba(10,10,18,0.95),rgba(10,10,18,0))}
+#mode-bar{display:flex;gap:4px;justify-content:center;padding:6px 0}
+.mode-btn{background:rgba(200,184,138,0.1);border:1px solid rgba(200,184,138,0.3);color:#c8b88a;padding:6px 10px;font-size:11px;cursor:pointer;border-radius:4px;font-family:inherit;pointer-events:all}
+.mode-btn.active{background:rgba(200,184,138,0.25);border-color:#c8b88a;box-shadow:0 0 8px rgba(200,184,138,0.3)}
+#timeline-bar{position:fixed;bottom:0;left:0;right:0;padding:8px 16px 12px;background:linear-gradient(0deg,rgba(10,10,18,0.95),rgba(10,10,18,0));z-index:100}
+#slider{width:100%;-webkit-appearance:none;height:4px;background:linear-gradient(90deg,#8b6914,#c8b88a,#d4a017);border-radius:2px;outline:none;cursor:pointer}
+#slider::-webkit-slider-thumb{-webkit-appearance:none;width:16px;height:16px;border-radius:50%;background:#d4a017;border:2px solid #c8b88a;cursor:pointer}
+#era-label{text-align:center;font-size:12px;color:#c8b88a;margin-top:4px;opacity:.7}
+canvas{display:block}
+#tooltip{position:fixed;background:rgba(10,10,18,0.95);border:1px solid rgba(200,184,138,0.5);padding:8px 12px;border-radius:4px;font-size:11px;pointer-events:none;z-index:200;display:none;max-width:220px}
+#hud{position:fixed;top:40px;right:12px;font-size:10px;color:#c8b88a;opacity:.5;text-align:right;z-index:100;pointer-events:none}
+</style>
+</head>
+<body>
+<div id="ui">
+<div id="topbar"><span style="font-size:13px;letter-spacing:2px">BRONZE COLLAPSE</span><span id="year-display" style="font-size:13px;color:#d4a017">~1550 BCE</span></div>
+<div id="mode-bar">
+<button class="mode-btn active" data-mode="map">⊕ MAP</button>
+<button class="mode-btn" data-mode="network">◎ NETWORK</button>
+<button class="mode-btn" data-mode="cascade">▦ CASCADE</button>
+<button class="mode-btn" data-mode="dashboard">▤ DASHBOARD</button>
+</div>
+</div>
+<canvas id="c"></canvas>
+<div id="timeline-bar">
+<input type="range" id="slider" min="0" max="100" value="0" step="0.5">
+<div id="era-label">Late Minoan I — Rise of Mycenaean Powers</div>
+</div>
+<div id="tooltip"></div>
+<div id="hud"></div>
+<div id="legend"></div>
+
+<script>
+// Seeded PRNG
+const SEED=42;let _s=SEED;
+function rng(){_s=(_s*1664525+1013904223)>>>0;return(_s>>>0)/4294967296}
+function rngInt(a,b){return a+Math.floor(rng()*(b-a+1))}
+
+// Civilization data
+const CITIES=[
+{id:'memphis',name:'Memphis',x:0.18,y:0.38,region:'egypt',power:95,collapse:1175,fallText:'Continued as cultural center'},
+{id:'thebes',name:'Thebes',x:0.20,y:0.37,region:'egypt',power:90,collapse:1175,fallText:'Capital of New Kingdom'},
+{id:'amarna',name:'Amarna',x:0.22,y:0.35,region:'egypt',power:40,collapse:1350,fallText:'Abandoned after Akhenaten',burnt:true},
+{id:'hattusa',name:'Hattusa',x:0.52,y:0.22,region:'hittite',power:85,collapse:1190,fallText:'Burned by Sea Peoples'},
+{id:'aleppo',name:'Aleppo',x:0.48,y:0.32,region:'syria',power:60,collapse:1180,fallText:'Destroyed, never rebuilt',burnt:true},
+{id:'ugarit',name:'Ugarit',x:0.44,y:0.30,region:'syria',power:70,collapse:1185,fallText:'Burned, city abandoned',burnt:true},
+{id:'byblos',name:'Byblos',x:0.42,y:0.31,region:'phoenicia',power:65,collapse:1150,fallText:'Survived as Phoenician hub'},
+{id:'tiryns',name:'Tiryns',x:0.42,y:0.58,region:'mycenaean',power:75,collapse:1180,fallText:'Fortress abandoned'},
+{id:'mycenae',name:'Mycenae',x:0.43,y:0.57,region:'mycenaean',power:80,collapse:1180,fallText:'Palace destroyed'},
+{id:'pylos',name:'Pylos',x:0.38,y:0.59,region:'mycenaean',power:55,collapse:1180,fallText:'Linear B tablets found'},
+{id:'knossos',name:'Knossos',x:0.55,y:0.60,region:'minoan',power:85,collapse:1370,fallText:'Destroyed by eruption/threat'},
+{id:' Phaistos',name:'Phaistos',x:0.57,y:0.62,region:'minoan',power:50,collapse:1370,fallText:'Palace abandoned'},
+{id:'assyria',name:'Assur',x:0.60,y:0.28,region:'assyria',power:75,collapse:1050,fallText:'Survived, later empire'},
+{id:'babylon',name:'Babylon',x:0.64,y:0.32,region:'babylon',power:70,collapse:1155,fallText:'Elamite sack, decline'},
+{id:'ciprus',name:'Enkomi',x:0.50,y:0.48,region:'ciprus',power:55,collapse:1180,fallText:'Copper trade collapsed'},
+{id:'adelphi',name:'Alashiya',x:0.52,y:0.46,region:'ciprus',power:50,collapse:1180,fallText:'Cyprus lost to migration'},
+{id:'nubia',name:'Napata',x:0.17,y:0.48,region:'nubia',power:35,collapse:1000,fallText:'Grew stronger after collapse'},
+{id:'amurru',name:'Amurru',x:0.47,y:0.30,region:'syria',power:40,collapse:1180,fallText:'Kingdom fragmented'},
+{id:'mitanni',name:'Washshukanni',x:0.55,y:0.26,region:'mitanni',power:65,collapse:1340,fallText:'Conquered by Hittites'},
+{id:'peramwik',name:'Peramwik',x:0.46,y:0.56,region:'mycenaean',power:30,collapse:1180,fallText:'Minor Mycenaean site'}
+];
+
+const TRADE_ROUTES=[
+{from:'memphis',to:'ugarit',width:3},
+{from:'memphis',to:'babylon',width:2},
+{from:'hittusa',to:'memphis',width:2},
+{from:'ugarit',to:'knossos',width:3},
+{from:'tiryns',to:'ugarit',width:2},
+{from:'mycenae',to:'cyprus',width:2},
+{from:'ciprus',to:'memphis',width:3},
+{from:'assyria',to:'babylon',width:2},
+{from:'knossos',to:'ugarit',width:3},
+{from:'byblos',to:'memphis',width:2},
+{from:'mitanni',to:'hittusa',width:2},
+{from:'aleppo',to:'ugarit',width:1},
+{from:'amurru',to:'hittusa',width:1},
+{from:'nubia',to:'memphis',width:2},
+{from:'phaistos',to:'ugarit',width:1},
+{from:'adalphi',to:'mycenae',width:2}
+];
+
+const ERAS=[
+{year:1550,label:'Late Minoan I — Rise of Mycenaean Powers',collapseProgress:0},
+{year:1450,label:'Knossos Destroyed — Minoan Decline',collapseProgress:10},
+{year:1350,label:'Amarna Letters — Diplomatic Peak',collapseProgress:18},
+{year:1250,label:'Late Bronze Age — Tension Builds',collapseProgress:35},
+{year:1210,label:'Sea Peoples First Attacks',collapseProgress:50},
+{year:1190,label:'Hattusa Burns — Hittite Empire Falls',collapseProgress:65},
+{year:1180,label:'Ugarit Burns — Coastal Cities Fall',collapseProgress:75},
+{year:1175,label:'Egypt Victorious but Weakened',collapseProgress:85},
+{year:1150,label:'Dark Ages Begin — Collapse Complete',collapseProgress:100}
+];
+
+const REGION_COLORS={
+egypt:'#e8c84a',hittite:'#d4781e',syria:'#8b5e83',phoenicia:'#5b8c9a',
+mycenaean:'#a85e3e',minoan:'#7eb87a',assyria:'#c44e3e',babylon:'#6e8ec4',
+ciprus:'#8cc46e',nubia:'#c4a84e',mitanni:'#4e8ec4'
+};
+
+// Canvas setup
+const canvas=document.getElementById('c');
+const ctx=canvas.getContext('2d');
+let W,H;
+function resize(){W=canvas.width=window.innerWidth;H=canvas.height=window.innerHeight}
+resize();
+window.addEventListener('resize',resize);
+
+// State
+let currentMode='map';
+let timelineVal=0;
+let mouseX=0,mouseY=0;
+let particles=[];
+let fireParticles=[];
+let cascadeGrid=[];
+let cascadeAge=0;
+let animTime=0;
+let touchStartX=0;
+let hoveredCity=null;
+// selectedCity
+
+
+// Mode buttons
+document.querySelectorAll('.mode-btn').forEach(btn=>{
+btn.addEventListener('click',()=>{
+document.querySelectorAll('.mode-btn').forEach(b=>b.classList.remove('active'));
+btn.classList.add('active');
+currentMode=btn.dataset.mode;
+particles=[];fireParticles=[];
+if(currentMode==='cascade'){initCascade()}
+});
+});
+
+// Touch swipe for mode switching
+canvas.addEventListener('touchstart',e=>{touchStartX=e.touches[0].clientX},{passive:true});
+canvas.addEventListener('touchend',e=>{
+const dx=e.changedTouches[0].clientX-touchStartX;
+if(Math.abs(dx)>50){
+const modes=['map','network','cascade','dashboard'];
+const ci=modes.indexOf(currentMode);
+const ni=dx>0?(ci+1)%modes.length:(ci+3)%modes.length;
+document.querySelectorAll('.mode-btn').forEach(b=>b.classList.remove('active'));
+document.querySelector(`[data-mode="${modes[ni]}"]`).classList.add('active');
+currentMode=modes[ni];
+particles=[];fireParticles=[];
+if(currentMode==='cascade'){initCascade()}
+}
+},{passive:true});
+
+// Timeline slider
+const slider=document.getElementById('slider');
+slider.addEventListener('input',e=>{
+timelineVal=parseFloat(e.target.value);
+updateEra();
+});
+
+function updateEra(){
+const progress=timelineVal/100;
+const eraIdx=Math.min(ERAs.length-1,Math.floor(progress*ERAs.length));
+const era=ERAs[Math.max(0,eraIdx)];
+document.getElementById('year-display').textContent=`~${era.year} BCE`;
+document.getElementById('era-label').textContent=era.label;
+}
+updateEra();
+
+// Particles
+function spawnParticles(x,y,count,color){
+for(let i=0;i<count;i++){
+particles.push({x,y,vx:(rng()-.5)*2,vy:(rng()-.5)*2-1,life:rng()*60+30,maxLife:90,color,size:rng()*2+1,alpha:1});
+}
+}
+
+// Fire particles for burning cities
+function updateFireParticles(){
+const progress=timelineVal/100;
+CITIES.forEach(c=>{
+if(progress>=((c.collapse-1550)/(1150-1550))*.95&&c.burnt){
+if(rng()<.3){
+const sx=c.x*W*.35+W*.15,sy=c.y*H*.6+H*.15;
+fireParticles.push({x:sx,y:sy,vx:(rng()-.5)*1,vy:-rng()*2-.5,life:rng()*40+20,color:Math.random()>.5?'#ff6622':'#ffaa00',size:rng()*3+1});
+}
+}
+});
+}
+
+function updateParticles(){
+particles=particles.filter(p=>{
+p.x+=p.vx;p.y+=p.vy;p.vy-=.01;
+p.life--;p.alpha=p.life/p.maxLife;
+return p.life>0;
+});
+fireParticles=fireParticles.filter(p=>{
+p.x+=p.vx;p.y+=p.vy;p.vy-=.02;p.vx*=.99;
+p.life--;p.size*=.98;
+return p.life>0;
+});
+}
+
+// Cascade grid
+function initCascade(){
+cascadeGrid=[];
+const cols=40,rows=25;
+for(let y=0;y<rows;y++){
+cascadeGrid[y]=[];
+for(let x=0;x<cols;x++){
+cascadeGrid[y][x]={civilized:1,collapseAge:0,falling:false,color:Math.random()>.4?'#3a3a2a':'#2a2a1a'};
+}
+}
+}
+initCascade();
+
+function updateCascade(){
+const progress=timelineVal/100;
+cascadeAge+=.01;
+if(cascadeAge>2&&rng()<.01*progress){
+const cx=rngInt(5,35),cy=rngInt(5,20);
+cascadeGrid[cy][cx].falling=true;
+}
+for(let y=0;y<25;y++){
+for(let x=0;x<40;x++){
+if(cascadeGrid[y][x].falling){
+cascadeGrid[y][x].collapseAge+=.5;
+const dirs=[[0,1],[0,-1],[1,0],[-1,0]];
+dirs.forEach(([dx,dy])=>{
+const nx=x+dx,ny=y+dy;
+if(nx>=0&&nx<40&&ny>=0&&ny<25&&cascadeGrid[ny][nx].civilized&&!cascadeGrid[ny][nx].falling&&rng()<.02*progress){
+cascadeGrid[ny][nx].falling=true;
+}
+});
+}
+}
+}
+}
+
+// Force-directed network
+let networkNodes=[];
+function initNetwork(){
+networkNodes=CITIES.map((c,i)=>({
+...c,nx:W/2+(rng()-.5)*200,ny:H/2+(rng()-.5)*200,
+vx:0,vy:0,active:true
+}));
+}
+initNetwork();
+
+function updateNetwork(){
+const progress=timelineVal/100;
+const k=.005,r=.8,d=.0001;
+networkNodes.forEach(n=>{
+n.vx*=.9;n.vy*=.9;
+if(!n.active){
+n.vx*=.95;n.vy*=.95;return;
+}
+networkNodes.forEach(m=>{
+if(m===n||!m.active)return;
+let dx=n.nx-m.nx,dy=n.ny-m.ny;
+const dist=Math.sqrt(dx*dx+dy*dy)||1;
+const maxDist=150;
+if(dist<maxDist){
+n.vx-=dx/dist*k*dist;
+n.vy-=dy/dist*k*dist;
+}
+});
+// Attract to mapped position
+const mx=n.x*W*.35+W*.15,my=n.y*H*.6+H*.15;
+n.vx+=(mx-n.nx)*d;
+n.vy+=(my-n.ny)*d;
+if(progress>=(n.collapse-1550)/(1150-1550)*.95){
+n.active=false;
+}
+});
+networkNodes.forEach(n=>{
+n.nx+=n.vx;n.ny+=n.vy;
+n.nx=Math.max(40,Math.min(W-40,n.nx));
+n.ny=Math.max(80,Math.min(H-80,n.ny));
+});
+}
+
+// Map mode
+function drawMap(){
+ctx.clearRect(0,0,W,H);
+// Background gradient
+const bg=ctx.createRadialGradient(W/2,H/2,0,W/2,H/2,W*.6);
+bg.addColorStop(0,'#0f1525');bg.addColorStop(1,'#0a0a12');
+ctx.fillStyle=bg;ctx.fillRect(0,0,W,H);
+
+// Draw sea grid
+ctx.strokeStyle='rgba(100,140,180,0.05)';
+ctx.lineWidth=.5;
+for(let x=0;x<W;x+=40){ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,H);ctx.stroke()}
+for(let y=0;y<H;y+=40){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(W,y);ctx.stroke()}
+
+const ox=W*.15,oy=H*.15,sx=W*.35,sy=H*.6;
+
+// Simplified coastline - Mediterranean outline
+ctx.strokeStyle='rgba(100,140,180,0.15)';ctx.lineWidth=1.5;
+ctx.beginPath();
+// North coast (Turkey/Greece)
+ctx.moveTo(ox+sx*.35,oy+sy*.1);
+ctx.quadraticCurveTo(ox+sx*.45,oy+sy*.08,ox+sx*.55,oy+sy*.15);
+ctx.quadraticCurveTo(ox+sx*.65,oy+sy*.2,ox+sx*.7,oy+sy*.25);
+// West coast (Greece/Italy)
+ctx.moveTo(ox+sx*.3,oy+sy*.45);
+ctx.quadraticCurveTo(ox+sx*.25,oy+sy*.5,ox+sx*.22,oy+sy*.55);
+// South coast (Egypt)
+ctx.moveTo(ox+sx*.05,oy+sy*.65);
+ctx.quadraticCurveTo(ox+sx*.15,oy+sy*.6,ox+sx*.25,oy+sy*.55);
+ctx.stroke();
+
+// Land masses
+ctx.fillStyle='rgba(30,35,45,0.6)';
+// Anatolia
+ctx.beginPath();ctx.ellipse(ox+sx*.55,oy+sy*.15,sx*.1,sy*.12,0,0,Math.PI*2);ctx.fill();
+// Greece
+ctx.beginPath();ctx.ellipse(ox+sx*.35,oy+sy*.35,sx*.06,sy*.15,0,0,Math.PI*2);ctx.fill();
+// Cyprus
+ctx.beginPath();ctx.ellipse(ox+sx*.5,oy+sy*.45,sx*.025,sy*.02,0,0,Math.PI*2);ctx.fill();
+// Nile delta
+ctx.beginPath();ctx.ellipse(ox+sx*.2,oy+sy*.4,sx*.04,sy*.06,0,0,Math.PI*2);ctx.fill();
+ctx.strokeStyle='rgba(100,140,180,0.1)';ctx.lineWidth=.5;
+ctx.stroke();
+
+// Draw trade routes
+const progress=timelineVal/100;
+const animT=animTime*.02;
+TRADE_ROUTES.forEach((r,i)=>{
+const f=CITIES.find(c=>c.id===r.from),t=CITIES.find(c=>c.id===r.to);
+if(!f||!t)return;
+const fx=ox+f.x*sx,fy=oy+f.y*sy;
+const tx=ox+t.x*sx,ty=oy+t.y*sy;
+const alive=f.power*(1-progress*.3)>10&&t.power*(1-progress*.3)>10;
+if(!alive)return;
+
+ctx.strokeStyle=`rgba(200,184,138,${.15+r.width*.03})`;
+ctx.lineWidth=r.width;
+ctx.beginPath();
+const cx1=(fx+tx)/2+(Math.sin(animT+i)*10-10);
+const cy1=(fy+ty)/2+(Math.cos(animT+i)*10-10);
+ctx.moveTo(fx,fy);ctx.quadraticCurveTo(cx1,cy1,tx,ty);ctx.stroke();
+
+// Flowing particles on trade routes
+const particleCount=Math.floor(r.width);
+for(let p=0;p<particleCount;p++){
+const t2=((animT*.3+p/particleCount)%1);
+const px=(1-t2)*(1-t2)*fx+2*(1-t2)*t2*cx1+t2*t2*tx;
+const py=(1-t2)*(1-t2)*fy+2*(1-t2)*t2*cy1+t2*t2*ty;
+ctx.fillStyle='rgba(212,160,23,0.8)';
+ctx.beginPath();ctx.arc(px,py,1.5,0,Math.PI*2);ctx.fill();
+}
+});
+
+// Draw cities
+CITIES.forEach(c=>{
+const cx=ox+c.x*sx,cy=oy+c.y*sy;
+const lifeRatio=c.power*(1-progress*.4)/100;
+if(lifeRatio<.05)return;
+
+const baseRadius=4+lifeRatio*8;
+const color=REGION_COLORS[c.region]||'#c8b88a';
+
+// Glow
+const glow=ctx.createRadialGradient(cx,cy,0,cx,cy,baseRadius*3);
+glow.addColorStop(0,`rgba(200,184,138,${.15*lifeRatio})`);
+glow.addColorStop(1,'rgba(200,184,138,0)');
+ctx.fillStyle=glow;ctx.beginPath();ctx.arc(cx,cy,baseRadius*3,0,Math.PI*2);ctx.fill();
+
+// City node
+ctx.fillStyle=color;ctx.globalAlpha=lifeRatio;
+ctx.beginPath();ctx.arc(cx,cy,baseRadius,0,Math.PI*2);ctx.fill();
+ctx.globalAlpha=1;
+
+// Border
+ctx.strokeStyle=color;ctx.lineWidth=1;
+ctx.beginPath();ctx.arc(cx,cy,baseRadius,0,Math.PI*2);ctx.stroke();
+
+// Fire effect on fallen cities
+if(progress>=(c.collapse-1550)/(1150-1550)&&c.burnt){
+const fireH=8+4;
+const grad=ctx.createLinearGradient(cx,cy-baseRadius,cx,cy-baseRadius-fireH);
+grad.addColorStop(0,'rgba(255,100,0,0.8)');grad.addColorStop(.5,'rgba(255,170,0,0.4)');grad.addColorStop(1,'rgba(255,200,0,0)');
+ctx.fillStyle=grad;
+ctx.beginPath();ctx.moveTo(cx-3,cy-baseRadius);
+ctx.quadraticCurveTo(cx+3,cy-baseRadius-fireH,cx+3,cy-baseRadius);
+ctx.fill();
+}
+
+// Label
+if(!isTouchDevice()){
+ctx.fillStyle=`rgba(200,184,138,${.4+lifeRatio*.4})`;
+ctx.font='9px Courier New';ctx.textAlign='center';
+ctx.fillText(c.name,cx,cy-baseRadius-8);
+}
+});
+
+// Hover detection
+if(!isTouchDevice()){
+hoveredCity=null;
+const mx=mouseX,my=mouseY;
+CITIES.forEach(c=>{
+const cx=ox+c.x*sx,cy=oy+c.y*sy;
+const dist=Math.sqrt((mx-cx)**2+(my-cy)**2);
+if(dist<15){hoveredCity=c;}
+});
+if(hoveredCity){
+const c=hoveredCity;
+ctx.strokeStyle='#d4a017';ctx.lineWidth=2;
+ctx.setLineDash([4,4]);
+ctx.beginPath();ctx.arc(ox+c.x*sx,oy+c.y*sy,20,0,Math.PI*2);ctx.stroke();
+ctx.setLineDash([]);
+}
+}
+}
+
+// Network mode
+function drawNetwork(){
+ctx.clearRect(0,0,W,H);
+const bg=ctx.createRadialGradient(W/2,H/2,0,W/2,H/2,W*.5);
+bg.addColorStop(0,'#0f1525');bg.addColorStop(1,'#0a0a12');
+ctx.fillStyle=bg;ctx.fillRect(0,0,W,H);
+
+initNetwork();
+updateNetwork();
+updateParticles();
+
+const progress=timelineVal/100;
+
+// Draw connections
+networkNodes.forEach(n=>{
+if(!n.active)return;
+networkNodes.forEach(m=>{
+if(m===n||!m.active)return;
+const dx=n.nx-m.nx,dy=n.ny-m.ny;
+const dist=Math.sqrt(dx*dx+dy*dy);
+if(dist<200){
+const alpha=.15*(1-progress*.3)*(1-dist/200);
+ctx.strokeStyle=`rgba(200,184,138,${alpha})`;
+ctx.lineWidth=.5;
+ctx.beginPath();ctx.moveTo(n.nx,n.ny);ctx.lineTo(m.nx,m.ny);ctx.stroke();
+
+// Flow particles
+if(alpha>.05){
+const t3=((animTime*.01)%1);
+const px=n.nx+(m.nx-n.nx)*t3;
+const py=n.ny+(m.ny-n.ny)*t3;
+ctx.fillStyle=`rgba(212,160,23,${alpha*2})`;
+ctx.beginPath();ctx.arc(px,py,1.5,0,Math.PI*2);ctx.fill();
+}
+}
+});
+});
+
+// Draw nodes
+networkNodes.forEach(n=>{
+if(!n.active)return;
+const size=6+(n.power/100)*8;
+const color=REGION_COLORS[n.region]||'#c8b88a';
+const glow=ctx.createRadialGradient(n.nx,n.ny,0,n.nx,n.ny,size*2);
+glow.addColorStop(0,color+'40');glow.addColorStop(1,'transparent');
+ctx.fillStyle=glow;ctx.beginPath();ctx.arc(n.nx,n.y,size*2,0,Math.PI*2);ctx.fill();
+ctx.fillStyle=color;ctx.globalAlpha=.8;
+ctx.beginPath();ctx.arc(n.nx,n.ny,size,0,Math.PI*2);ctx.fill();
+ctx.globalAlpha=1;
+ctx.fillStyle=`rgba(200,184,138,0.6)`;
+ctx.font='9px Courier New';ctx.textAlign='center';
+ctx.fillText(n.name,n.nx,n.ny-size-6);
+});
+
+// HUD
+updateHUD();
+}
+
+// Cascade mode
+function drawCascade(){
+ctx.clearRect(0,0,W,H);
+const bg=ctx.createRadialGradient(W/2,H/2,0,W/2,H/2,W*.5);
+bg.addColorStop(0,'#0f1525');bg.addColorStop(1,'#0a0a12');
+ctx.fillStyle=bg;ctx.fillRect(0,0,W,H);
+
+updateCascade();
+const cols=40,rows=25;
+const cw=W/cols,ch=(H-60)/rows;
+
+for(let y=0;y<rows;y++){
+for(let x=0;x<cols;x++){
+const cell=cascadeGrid[y][x];
+const cx=x*cw,cy=y*ch+30;
+if(cell.falling){
+const intensity=cell.collapseAge/30;
+ctx.fillStyle=`rgba(255,${Math.floor(100-intensity*100)},0,${.8-intensity*.3})`;
+}else if(cell.civilized){
+ctx.fillStyle=cell.color;
+}else{
+ctx.fillStyle='#1a1a12';
+}
+ctx.fillRect(cx+.5,cy+.5,cw-1,ch-1);
+}
+}
+
+// Title
+ctx.fillStyle='rgba(200,184,138,0.4)';ctx.font='11px Courier New';ctx.textAlign='center';
+ctx.fillText('CIVILIZATION COLLAPSE CASCADE — Tap to spread collapse',W/2,H-20);
+
+// Draw tap
+if(!isTouchDevice()){
+const mx=mouseX,my=mouseY;
+if(mx>0&&my>60&&my<H-60){
+const cx=Math.floor((mx)/cw),cy2=Math.floor((my-30)/ch);
+if(cx>=0&&cx<40&&cy2>=0&&cy2<25){
+for(let dy=-2;dy<=2;dy++){
+for(let dx=-2;dx<=2;dx++){
+const nx=cx+dx,ny=cy2+dy;
+if(nx>=0&&nx<40&&ny>=0&&ny<25){
+cascadeGrid[ny][nx].falling=true;
+}
+}
+}
+}
+}
+}
+}
+
+// Dashboard mode
+function drawDashboard(){
+ctx.clearRect(0,0,W,H);
+const bg=ctx.createRadialGradient(W/2,H/2,0,W/2,H/2,W*.5);
+bg.addColorStop(0,'#0f1525');bg.addColorStop(1,'#0a0a12');
+ctx.fillStyle=bg;ctx.fillRect(0,0,W,H);
+
+const progress=timelineVal/100;
+const pad=20;
+const dashW=W-pad*2;
+const dashH=H-140;
+const colW=dashW/2;
+
+ctx.strokeStyle='rgba(200,184,138,0.2)';ctx.lineWidth=1;
+ctx.strokeRect(pad,60,pad*2+dashW,60);
+
+// Title
+ctx.fillStyle='rgba(200,184,138,0.7)';ctx.font='12px Courier New';ctx.textAlign='center';
+ctx.fillText(`BRONZE AGE DASHBOARD — ${ERAs[Math.min(ERAs.length-1,Math.floor(progress*ERAs.length))].label}`,W/2,85);
+
+// Civilization power chart (left panel)
+ctx.fillStyle='rgba(200,184,138,0.5)';ctx.font='10px Courier New';ctx.textAlign='left';
+ctx.fillText('CIVILIZATION POWER',pad+10,115);
+
+const civData=CITIES.filter(c=>c.region!=='nubia');
+const barH=Math.min(20,(dashH-200)/civData.length);
+const maxBarW=colW/2-60;
+
+civData.forEach((c,i)=>{
+const power=c.power*(1-progress*.5);
+const by=130+i*barH;
+if(by>dashH+60)return;
+// Background
+ctx.fillStyle='rgba(200,184,138,0.1)';
+ctx.fillRect(pad+80,by,maxBarW,barH-2);
+// Bar
+ctx.fillStyle=REGION_COLORS[c.region]||'#c8b88a';
+ctx.fillRect(pad+80,by,maxBarW*(power/100),barH-2);
+// Label
+ctx.fillStyle='rgba(200,184,138,0.5)';ctx.font='8px Courier New';
+ctx.fillText(c.name.substring(0,10),pad+10,by+barH/2+3);
+});
+
+// Trade volume (right panel)
+ctx.fillStyle='rgba(200,184,138,0.5)';ctx.font='10px Courier New';ctx.textAlign='left';
+ctx.fillText('TRADE ROUTE ACTIVITY',pad+colW+10,115);
+
+const tradeH=Math.min(20,(dashH-200)/TRADE_ROUTES.length);
+TRADE_ROUTES.forEach((r,i)=>{
+const by2=130+i*tradeH;
+if(by2>dashH+60)return;
+const active=r.width*(1-progress*.4);
+ctx.fillStyle='rgba(212,160,23,0.1)';
+ctx.fillRect(pad+colW+80,by2,maxBarW,tradeH-2);
+ctx.fillStyle='#d4a017';
+ctx.fillRect(pad+colW+80,by2,maxBarW*(active/3),tradeH-2);
+ctx.fillStyle='rgba(200,184,138,0.5)';ctx.font='8px Courier New';
+const label=r.from.substring(0,3)+'→'+r.to.substring(0,3);
+ctx.fillText(label,pad+colW+10,by2+tradeH/2+3);
+});
+
+// Stats at bottom
+ctx.fillStyle='rgba(200,184,138,0.3)';ctx.font='9px Courier New';ctx.textAlign='center';
+const activeCities=CITIES.filter(c=>c.power*(1-progress*.5)>15).length;
+const fallenCities=CITIES.length-activeCities;
+const activeRoutes=TRADE_ROUTES.filter(r=>r.width*(1-progress*.4)>0.5).length;
+ctx.fillText(`ACTIVE: ${activeCities} cities | ${activeRoutes} routes | ${fallenCities} fallen`,W/2,H-30);
+
+// Collapse timeline mini chart
+const chartY=H-100;
+ctx.strokeStyle='rgba(200,184,138,0.2)';ctx.lineWidth=1;
+ctx.beginPath();ctx.moveTo(pad+10,chartY);ctx.lineTo(W-pad-10,chartY);ctx.stroke();
+ctx.beginPath();ctx.moveTo(pad+10,chartY-30);ctx.lineTo(W-pad-10,chartY-30);ctx.stroke();
+
+ctx.fillStyle='rgba(255,100,0,0.6)';
+for(let i=0;i<100;i++){
+const x2=pad+10+(i/100)*(W-pad*2-20);
+const civAtTime=CITIES.filter(c=>{const cp=(c.collapse-1550)/(1150-1550);return i/100>=cp}).length;
+const h2=(civAtTime/CITIES.length)*30;
+ctx.fillRect(x2,chartY-h2,2,h2);
+}
+
+ctx.fillStyle='rgba(200,184,138,0.4)';ctx.font='8px Courier New';ctx.textAlign='left';
+ctx.fillText('1550 BCE',pad+10,chartY+10);
+ctx.textAlign='right';
+ctx.fillText('1150 BCE',W-pad-10,chartY+10);
+ctx.textAlign='left';
+ctx.fillText('FALLEN CITIES OVER TIME',pad+10,chartY-35);
+}
+
+function updateHUD(){
+const progress=timelineVal/100;
+const fallen=CITIES.filter(c=>{const cp=(c.collapse-1550)/(1150-1550);return progress>=cp}).length;
+document.getElementById('hud').innerHTML=`
+CITIES: ${CITIES.length-fallen}/${CITIES.length}<br>
+TRADE: ${TRADE_ROUTES.filter(r=>r.width*(1-progress*.4)>0.5).length}/${TRADE_ROUTES.length}<br>
+MODE: ${currentMode.toUpperCase()}
+`;
+}
+
+// Tooltip
+const tooltip=document.getElementById('tooltip');
+function showTooltip(x,y,html){
+tooltip.innerHTML=html;tooltip.style.display='block';
+const tx=Math.min(x+10,W-230),ty=Math.min(y+10,H-100);
+tooltip.style.left=tx+'px';tooltip.style.top=ty+'px';
+}
+function hideTooltip(){tooltip.style.display='none'}
+
+// Mouse events
+canvas.addEventListener('mousemove',e=>{mouseX=e.clientX;mouseY=e.clientY;
+if(hoveredCity&&currentMode==='map'){
+showTooltip(e.clientX,e.clientY,`
+<b style="color:${REGION_COLORS[hoveredCity.region]}">${hoveredCity.name}</b><br>
+Region: ${hoveredCity.region}<br>
+Power: ${hoveredCity.power}<br>
+Fell: ~${hoveredCity.collapse} BCE<br>
+${hoveredCity.fallText}
+`);
+}else{hideTooltip()}
+});
+canvas.addEventListener('mouseleave',()=>{hideTooltip()});
+
+// Click on cascade grid
+canvas.addEventListener('click',e=>{
+if(currentMode==='cascade'){
+const progress=timelineVal/100;
+if(progress>.1){
+const cx=Math.floor((e.clientX)/40);
+const cy2=Math.floor(((e.clientY-30))/25);
+if(cx>=0&&cx<40&&cy2>=0&&cy2<25){
+for(let dy=-3;dy<=3;dy++){
+for(let dx=-3;dx<=3;dx++){
+const nx=cx+dx,ny=cy2+dy;
+if(nx>=0&&nx<40&&ny>=0&&ny<25){
+cascadeGrid[ny][nx].falling=true;
+}
+}
+}
+}
+}
+}
+});
+
+function isTouchDevice(){return 'ontouchstart' in window}
+
+// Main render loop
+function render(){
+animTime++;
+updateFireParticles();
+updateParticles();
+
+switch(currentMode){
+case 'map':drawMap();break;
+case 'network':drawNetwork();break;
+case 'cascade':drawCascade();break;
+case 'dashboard':drawDashboard();break;
+}
+
+requestAnimationFrame(render);
+}
+
+render();
+
+// Keyboard controls
+document.addEventListener('keydown',e=>{
+const modes=['map','network','cascade','dashboard'];
+const ci=modes.indexOf(currentMode);
+if(e.key==='ArrowRight'||e.key==='ArrowDown'){
+const ni=(ci+1)%modes.length;
+document.querySelectorAll('.mode-btn').forEach(b=>b.classList.remove('active'));
+document.querySelector(`[data-mode="${modes[ni]}"]`).classList.add('active');
+currentMode=modes[ni];particles=[];fireParticles=[];
+if(currentMode==='cascade'){initCascade()}
+}
+if(e.key==='ArrowLeft'||e.key==='ArrowUp'){
+const ni=(ci+3)%modes.length;
+document.querySelectorAll('.mode-btn').forEach(b=>b.classList.remove('active'));
+document.querySelector(`[data-mode="${modes[ni]}"]`).classList.add('active');
+currentMode=modes[ni];particles=[];fireParticles=[];
+if(currentMode==='cascade'){initCascade()}
+}
+if(e.key===' '){
+e.preventDefault();
+timelineVal=Math.min(100,timelineVal+5);
+slider.value=timelineVal;updateEra();
+}
+if(e.key==='Shift'){
+timelineVal=Math.max(0,timelineVal-5);
+slider.value=timelineVal;updateEra();
+}
+});
+
+// Auto-advance demo on load
+setTimeout(()=>{
+let demoTimer=0;
+const demoInterval=setInterval(()=>{
+demoTimer++;
+timelineVal=Math.min(100,timelineVal+1);
+slider.value=timelineVal;updateEra();
+if(timelineVal>=100)clearInterval(demoInterval);
+},100);
+},2000);
+
+</script>
+</body>
+</html>
